@@ -701,6 +701,7 @@ def parse_outstanding(local, name, esd, today):
                 "esd": esd,
                 "consumer": consumer,
                 "name": clean(g(row, "Consumer Name")),
+                "phone": clean(g(row, "Mobile No")),
                 "category": cat,
                 "feeder": feed,
                 "outstanding": round(amt, 2),
