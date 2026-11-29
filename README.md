@@ -1,4 +1,4 @@
-# Chilapathar ED — Streamlit Dashboard
+# CHILAPATHAR ED
 
 A standalone Streamlit version of the tabbed dashboard. This folder is self-contained:
 it does not need the Flask dashboard on port 8766.
@@ -40,9 +40,9 @@ Deploy this folder to Streamlit Cloud:
 
 No port forwarding is needed. The app loads instantly from the bundled
 `dashboard_snapshot.json.gz` — it does **not** contact Google Drive on startup.
-Only the sidebar **↻ Refresh data (live)** button pulls fresh data from the
-public Google Drive folders and Google Sheet; that takes a few minutes and
-rewrites the snapshot.
+Only the header **↻ Refresh** button (immediately to the right of Admin) pulls
+fresh data from the public Google Drive folders and Google Sheet; that takes a
+few minutes and rewrites the snapshot.
 
 ## Behaviour
 
@@ -54,7 +54,7 @@ rewrites the snapshot.
 - The header **📱 Mobile View / 🖥️ PC View** toggle switches layout. Mobile view stacks controls/KPI cards, uses single-column tables with horizontal scrolling, swipeable tabs and larger touch targets. It is selected automatically on narrow screens and remembered in the browser.
 - Admin password `40007735` reveals sources, formulas, and the Sources & References table.
 - Normal startup is fast: data comes from the bundled compressed snapshot, no network.
-- The sidebar **↻ Refresh data (live)** button rebuilds the payload from Google Drive/Sheet and updates the snapshot. Data is cached in memory for 15 minutes.
+- The header **↻ Refresh** button sits immediately to the right of Admin and rebuilds the payload from Google Drive/Sheet and updates the snapshot. Data is cached in memory for 15 minutes.
 - **Upload `dashboard_snapshot.json.gz` to GitHub along with the source files.** If you omit it, the app still works but the first load will be slow while it pulls from Google.
 - The embedded payload is gzip-compressed before being base64-encoded into the component (about **2.6 MB** in the HTML instead of 24.8 MB of raw JSON). It is decompressed in the browser with `DecompressionStream`; use a current Chrome/Edge/Firefox/Safari.
 - Only the active tab is rendered and long tables are paged at 250 rows with a **Show more** button; CSV export still contains all rows.

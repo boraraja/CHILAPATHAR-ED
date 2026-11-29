@@ -20,7 +20,7 @@ import backend
 HERE = Path(__file__).resolve().parent
 
 st.set_page_config(
-    page_title="Chilapathar ED — Streamlit Dashboard",
+    page_title="CHILAPATHAR ED",
     page_icon="ED",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -115,7 +115,21 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
         };
       });
     }
-    if (s.indexOf('/api/refresh') === 0 || s.indexOf('/api/health') === 0) {
+    if (s.indexOf('/api/refresh') === 0) {
+      // Ask the Streamlit parent to rebuild from Google, then rerun the app.
+      try {
+        const host = (window.parent && window.parent !== window) ? window.parent : window;
+        const u = new URL(host.location.href);
+        u.searchParams.set('ed_refresh', '1');
+        host.location.assign(u.toString());
+      } catch (e) {}
+      return Promise.resolve({
+        status: 200, ok: true,
+        json: async () => ({ok: true}),
+        text: async () => '{}'
+      });
+    }
+    if (s.indexOf('/api/health') === 0) {
       return Promise.resolve({
         status: 200, ok: true,
         json: async () => ({ok: true}),
@@ -126,26 +140,36 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
   };
 })();
 </script>
-<style>#refreshBtn{display:none!important}</style>
 """.replace("__PAYLOAD__", payload)
 
     return html.replace("</head>", shim + "</head>", 1)
 
 
-st.sidebar.title("Dashboard")
+st.sidebar.title("CHILAPATHAR ED")
 height = st.sidebar.slider("Panel height", 800, 2600, 1500, 100)
 
-st.sidebar.caption("⚡ Fast mode: using local snapshot. Use Refresh to pull live data.")
+st.sidebar.caption("⚡ Fast mode: using local snapshot. Use ↻ Refresh beside Admin to pull live data.")
 
-if st.sidebar.button("↻ Refresh data (live)", use_container_width=True):
+refresh_error = st.session_state.pop("refresh_error", None)
+if refresh_error:
+    st.error(refresh_error)
+
+# The header ↻ Refresh button asks this parent page to rebuild via query param.
+if st.query_params.get("ed_refresh") == "1":
     with st.spinner("Pulling latest data from Google Drive…"):
         try:
             fresh = backend.build_data(force=True)
             save_snapshot(fresh)
             st.cache_data.clear()
-            st.rerun()
         except Exception as exc:
-            st.error(f"Refresh failed: {exc}. Showing the existing snapshot.")
+            st.session_state["refresh_error"] = (
+                f"Refresh failed: {exc}. Showing the existing snapshot."
+            )
+    try:
+        del st.query_params["ed_refresh"]
+    except Exception:
+        st.query_params.clear()
+    st.rerun()
 
 try:
     data = get_data()
