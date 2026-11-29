@@ -116,13 +116,18 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
       });
     }
     if (s.indexOf('/api/refresh') === 0) {
-      // Ask the Streamlit parent to rebuild from Google, then rerun the app.
+      // The iframe cannot navigate its Streamlit parent, but it can click the
+      // same-origin refresh button in the sidebar. Keep that helper hidden.
       try {
-        const host = (window.parent && window.parent !== window) ? window.parent : window;
-        const u = new URL(host.location.href);
-        u.searchParams.set('ed_refresh', '1');
-        host.location.assign(u.toString());
-      } catch (e) {}
+        const host = (window.parent && window.parent.document) ? window.parent : window;
+        const buttons = Array.from(host.document.querySelectorAll('button'));
+        const helper = buttons.find(b =>
+          (b.innerText || b.textContent || '').indexOf('Refresh data (live)') >= 0);
+        if (helper) helper.click();
+        else console.error('Streamlit refresh helper button not found');
+      } catch (e) {
+        console.error(e);
+      }
       return Promise.resolve({
         status: 200, ok: true,
         json: async () => ({ok: true}),
@@ -150,26 +155,23 @@ height = st.sidebar.slider("Panel height", 800, 2600, 1500, 100)
 
 st.sidebar.caption("⚡ Fast mode: using local snapshot. Use ↻ Refresh beside Admin to pull live data.")
 
-refresh_error = st.session_state.pop("refresh_error", None)
-if refresh_error:
-    st.error(refresh_error)
+# Hidden helper: the header Refresh button clicks this same-origin Streamlit
+# widget from inside the component iframe.
+refresh_clicked = st.sidebar.button(
+    "↻ Refresh data (live)", key="live_refresh", use_container_width=True
+)
+# Keep the helper out of sight; the visible ↻ Refresh sits beside Admin.
+st.html("<style>button[data-testid='stBaseButton-secondary']{display:none!important}</style>")
 
-# The header ↻ Refresh button asks this parent page to rebuild via query param.
-if st.query_params.get("ed_refresh") == "1":
+if refresh_clicked:
     with st.spinner("Pulling latest data from Google Drive…"):
         try:
             fresh = backend.build_data(force=True)
             save_snapshot(fresh)
             st.cache_data.clear()
+            st.rerun()
         except Exception as exc:
-            st.session_state["refresh_error"] = (
-                f"Refresh failed: {exc}. Showing the existing snapshot."
-            )
-    try:
-        del st.query_params["ed_refresh"]
-    except Exception:
-        st.query_params.clear()
-    st.rerun()
+            st.error(f"Refresh failed: {exc}. Showing the existing snapshot.")
 
 try:
     data = get_data()
