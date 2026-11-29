@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -153,7 +154,7 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
 st.sidebar.title("CHILAPATHAR ED")
 height = st.sidebar.slider("Panel height", 800, 2600, 1500, 100)
 
-st.sidebar.caption("⚡ Fast mode: using local snapshot. Use ↻ Refresh beside Admin to pull live data.")
+st.sidebar.caption("⚡ Fast mode: local snapshot. ↻ Refresh beside Admin checks all sources; unchanged data returns in ~15 sec (4-minute limit).")
 
 # Hidden helper: the header Refresh button clicks this same-origin Streamlit
 # widget from inside the component iframe.
@@ -164,14 +165,28 @@ refresh_clicked = st.sidebar.button(
 st.html("<style>button[data-testid='stBaseButton-secondary']{display:none!important}</style>")
 
 if refresh_clicked:
-    with st.spinner("Pulling latest data from Google Drive…"):
-        try:
-            fresh = backend.build_data(force=True)
-            save_snapshot(fresh)
-            st.cache_data.clear()
-            st.rerun()
-        except Exception as exc:
-            st.error(f"Refresh failed: {exc}. Showing the existing snapshot.")
+    # Check Drive for changes and download only what changed. Never force a
+    # full re-download from the UI; that can take many minutes.
+    progress = st.empty()
+    progress.info("Checking Google Drive for changes… (auto-stops after 4 minutes)")
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(backend.build_data, False, True)
+    try:
+        fresh = future.result(timeout=240)
+    except FutureTimeout:
+        st.error("Refresh timed out after 4 minutes. Keeping the existing data.")
+        executor.shutdown(wait=False, cancel_futures=True)
+        st.stop()
+    except Exception as exc:
+        st.error(f"Refresh failed: {exc}. Showing the existing snapshot.")
+        executor.shutdown(wait=False, cancel_futures=True)
+        st.stop()
+    else:
+        executor.shutdown(wait=False, cancel_futures=True)
+        save_snapshot(fresh)
+        st.cache_data.clear()
+        progress.empty()
+        st.rerun()
 
 try:
     data = get_data()

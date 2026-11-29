@@ -10,6 +10,7 @@ Run:  python server.py    (or double-click run_dashboard.bat)
 from __future__ import annotations
 
 import csv
+import gzip
 import io
 import json
 import os
@@ -52,6 +53,7 @@ SHEET_GID = "1244298181"  # AT&C Loss tab in the user's link
 ESDS = ("CHILAPATHAR", "JONAI")
 ESD_SHEET_NAMES = {"CHILAPATHAR": "Chilapathar ESD", "JONAI": "Jonai ESD"}
 AUTO_REFRESH_SECONDS = 15 * 60
+PARSE_CACHE_VERSION = 1
 UA = {"User-Agent": "Mozilla/5.0 (compatible; ESD-Tabbed-Dashboard/1.0)"}
 
 MONTHS = {
@@ -78,16 +80,17 @@ except (OSError, ValueError):
 
 
 # ---- Generic helpers ------------------------------------------------------
-def urlopen(url, headers=None, method="GET", timeout=90):
-    """Open a URL, retrying transient DNS/network failures."""
+def urlopen(url, headers=None, method="GET", timeout=30):
+    """Open a URL with a small retry budget so a refresh cannot hang for long."""
     req = urllib.request.Request(url, headers=headers or UA, method=method)
     last_error = None
-    for attempt in range(5):
+    for attempt in range(2):
         try:
             return urllib.request.urlopen(req, timeout=timeout)
         except Exception as exc:
             last_error = exc
-            time.sleep(0.6 * (attempt + 1))
+            if attempt == 0:
+                time.sleep(0.4)
     raise last_error
 
 
@@ -169,7 +172,7 @@ def save_meta(meta):
 # ---- Drive discovery / cache ----------------------------------------------
 def list_folder(folder_id):
     html = urlopen(
-        f"https://drive.google.com/embeddedfolderview?id={folder_id}", timeout=40
+        f"https://drive.google.com/embeddedfolderview?id={folder_id}", timeout=15
     ).read().decode("utf-8", "replace")
     entries = []
     for m in re.finditer(
@@ -177,6 +180,15 @@ def list_folder(folder_id):
     ):
         entries.append({"id": m.group(1), "name": clean(m.group(2))})
     return entries
+
+
+def list_folders(folder_ids, max_workers=12):
+    """List several Drive folders in parallel."""
+    ids = list(folder_ids)
+    if not ids:
+        return []
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(ids))) as pool:
+        return list(pool.map(list_folder, ids))
 
 
 def esd_from_text(text):
@@ -192,24 +204,26 @@ def discover():
     """Return {perf, billing, outstanding} lists of (id, name, esd)."""
     found = {"perf": [], "billing": [], "outstanding": []}
 
-    for e in list_folder(F_PERF):
+    perf_entries, root_entries, out_entries = list_folders(
+        (F_PERF, F_BILL_ROOT, F_OUTSTANDING), max_workers=3
+    )
+    for e in perf_entries:
         if e["name"].lower().endswith(".csv") and "performance_report" in e["name"].lower():
             found["perf"].append((e["id"], e["name"], None))
 
     # Billing reports live inside ESD sub-folders; also accept files at root.
-    root_entries = list_folder(F_BILL_ROOT)
     billing_folders = [e for e in root_entries if not re.search(r"\.[A-Za-z0-9]{2,5}$", e["name"])]
     sources = [(e["id"], e["name"], esd_from_text(e["name"])) for e in root_entries
                if re.search(r"\.(xls|xlsx)$", e["name"], re.I)]
-    for folder in billing_folders:
-        for e in list_folder(folder["id"]):
+    for folder, entries in zip(billing_folders, list_folders(f["id"] for f in billing_folders)):
+        for e in entries:
             if re.search(r"\.(xls|xlsx)$", e["name"], re.I):
                 sources.append((e["id"], e["name"], esd_from_text(folder["name"]) or esd_from_text(e["name"])))
     for file_id, name, esd in sources:
         if esd:
             found["billing"].append((file_id, name, esd))
 
-    for e in list_folder(F_OUTSTANDING):
+    for e in out_entries:
         if e["name"].lower().endswith((".xls", ".xlsx")) and "billingpaymentstatus" in e["name"].lower():
             esd = esd_from_text(e["name"])
             if esd:
@@ -247,29 +261,37 @@ def daily_sources():
     UNITS BILLED file), so files are grouped by date.
     """
     grouped = {}
-    for year_entry in list_folder(F_DAILY):
-        if re.search(r"\.[A-Za-z0-9]{2,5}$", year_entry["name"]):
-            continue
+    year_entries = [e for e in list_folder(F_DAILY)
+                    if not re.search(r"\.[A-Za-z0-9]{2,5}$", e["name"])]
+
+    months = []
+    for year_entry, month_entries in zip(
+        year_entries, list_folders((e["id"] for e in year_entries))
+    ):
         ym = re.search(r"(20\d{2})", year_entry["name"])
         fallback_year = int(ym.group(1)) if ym else None
-        for month_entry in list_folder(year_entry["id"]):
+        for month_entry in month_entries:
             if re.search(r"\.[A-Za-z0-9]{2,5}$", month_entry["name"]):
                 continue
             month = next((MONTHS[w] for w in clean(month_entry["name"]).lower().split()
                           if w in MONTHS), None)
             ym = re.search(r"(20\d{2})", month_entry["name"])
             year = int(ym.group(1)) if ym else fallback_year
-            if not month or not year:
+            if month and year:
+                months.append((year, month, month_entry["id"]))
+
+    for (year, month, folder_id), entries in zip(
+        months, list_folders(m[2] for m in months)
+    ):
+        for entry in entries:
+            m = re.match(r"^(\d{1,2})\.csv$", entry["name"], re.I)
+            if not m:
                 continue
-            for entry in list_folder(month_entry["id"]):
-                m = re.match(r"^(\d{1,2})\.csv$", entry["name"], re.I)
-                if not m:
-                    continue
-                day = int(m.group(1))
-                key = f"{year:04d}-{month:02d}-{day:02d}"
-                rec = grouped.setdefault(key, {"date": key, "year": year,
-                                               "month": month, "day": day, "files": []})
-                rec["files"].append({"id": entry["id"], "name": entry["name"]})
+            day = int(m.group(1))
+            key = f"{year:04d}-{month:02d}-{day:02d}"
+            rec = grouped.setdefault(key, {"date": key, "year": year,
+                                           "month": month, "day": day, "files": []})
+            rec["files"].append({"id": entry["id"], "name": entry["name"]})
     return [grouped[k] for k in sorted(grouped)]
 
 
@@ -382,24 +404,40 @@ def build_daily_entry(entry, meta, force, sources):
 
 
 def head_token(file_id, url=None):
+    """One quick HEAD probe; failures fall back to the cached token."""
     url = url or f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
     try:
-        h = urlopen(url, method="HEAD", timeout=40)
-        token = f"{h.headers.get('Content-Length')}|{h.headers.get('Last-Modified') or h.headers.get('ETag')}"
-        h.close()
-        return token
+        req = urllib.request.Request(url, headers=UA, method="HEAD")
+        with urllib.request.urlopen(req, timeout=5) as h:
+            return f"{h.headers.get('Content-Length')}|{h.headers.get('Last-Modified') or h.headers.get('ETag')}"
     except Exception:
         return None
 
 
-def prefetch_tokens(entries, meta, force=False):
+def prefetch_tokens(entries, meta, force=False, quick=False, always_check=None):
+    """Prepare download tokens.
+
+    quick=True reuses cached tokens for existing files and probes only the
+    important reports or files that have never been cached. This keeps the UI
+    refresh fast while still picking up new daily/monthly files.
+    """
     TOKEN_CACHE.clear()
     ids = {item[0] for item in entries}
+    always_check = set(always_check or ())
 
     def check(fid):
-        TOKEN_CACHE[fid] = None if force else head_token(fid)
+        cached = meta.get(fid, {}).get("token")
+        if force:
+            TOKEN_CACHE[fid] = None
+        elif quick and cached and fid not in always_check:
+            TOKEN_CACHE[fid] = cached
+        else:
+            token = head_token(fid)
+            # If the HEAD probe fails, trust the cached token rather than
+            # re-downloading a file that is probably unchanged.
+            TOKEN_CACHE[fid] = token if token is not None else cached
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=16) as pool:
         list(pool.map(check, ids))
 
 
@@ -411,9 +449,9 @@ def acquire(file_id, name, kind, meta, force=False):
     if not force and token not in (None, "__unknown__") and token == cached.get("token") and os.path.exists(local):
         return local
     last_error = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
-            with urlopen(url, timeout=180) as r:
+            with urlopen(url, timeout=60) as r:
                 data = r.read()
                 token = f"{r.headers.get('Content-Length')}|{r.headers.get('Last-Modified')}"
             if len(data) < 10 or b"<title>Google Drive" in data[:4000]:
@@ -446,7 +484,7 @@ def acquire_sheet(tab, key, meta, force=False):
     cached = meta.get(key, {})
     if token and token == cached.get("token") and os.path.exists(local):
         return local
-    with urlopen(url, timeout=90) as r:
+    with urlopen(url, timeout=30) as r:
         data = r.read()
     token = f"{len(data)}|{r.headers.get('ETag')}"
     tmp = local + ".part"
@@ -771,15 +809,104 @@ def parse_outstanding(local, name, esd, today):
     }
 
 
+# ---- Parse cache / fast refresh -------------------------------------------
+def source_signature(meta, file_id, local):
+    """Fingerprint a cached source file for the parsed-result cache."""
+    rec = meta.get(file_id, {})
+    try:
+        mtime = os.path.getmtime(local)
+    except OSError:
+        mtime = ""
+    return "|".join(str(x) for x in (
+        PARSE_CACHE_VERSION, rec.get("token"), rec.get("size"), mtime
+    ))
+
+
+def cached_parse(kind, file_id, signature, parser, *args):
+    """Reuse a previously parsed workbook unless the source actually changed."""
+    path = os.path.join(CACHE, f"parsed_{kind}_{file_id}.json")
+    if signature:
+        try:
+            with open(path, encoding="utf-8") as f:
+                item = json.load(f)
+            if (item.get("version") == PARSE_CACHE_VERSION and
+                    item.get("signature") == signature):
+                return item["data"]
+        except (OSError, ValueError, KeyError):
+            pass
+    data = parser(*args)
+    if data is not None:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": PARSE_CACHE_VERSION,
+                       "signature": signature, "data": data}, f,
+                      separators=(",", ":"))
+        os.replace(tmp, path)
+    return data
+
+
+def load_existing_payload():
+    """Load the last assembled payload from cache or the bundled snapshot."""
+    snapshot = os.path.abspath(os.path.join(BASE, os.pardir, "dashboard_snapshot.json.gz"))
+    candidates = (
+        (DATA_PATH, False),
+        (snapshot, True),
+    )
+    for path, compressed in candidates:
+        try:
+            if compressed:
+                with gzip.open(path, "rt", encoding="utf-8") as f:
+                    return json.load(f)
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def sheets_changed(meta):
+    """Check only the three Sheet tabs without downloading them."""
+    def check(item):
+        tab, key, _field = item
+        local = os.path.join(FILES_DIR, f"{key}.csv")
+        if not os.path.exists(local):
+            return True
+        token = head_token(None, sheet_url(tab))
+        return bool(token and token != meta.get(key, {}).get("token"))
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return any(pool.map(check, SHEET_TABS))
+
+
 # ---- Build pipeline -------------------------------------------------------
-def build_data(force=False):
+def build_data(force=False, quick=False):
     today = date.today()
     meta = load_meta()
     found = discover()
     daily_entries = daily_sources()
     all_entries = [x for group in found.values() for x in group] + \
         [(f["id"], f["name"], None) for d in daily_entries for f in d["files"]]
-    prefetch_tokens(all_entries, meta, force)
+    always_check = {x[0] for group in found.values() for x in group}
+    prefetch_tokens(all_entries, meta, force, quick, always_check)
+
+    if quick and not force:
+        # No source changed: skip every workbook parse and return the existing
+        # payload with a fresh timestamp. This keeps UI refresh under ~10 sec.
+        source_ids = {x[0] for x in all_entries}
+        changed = any(
+            not os.path.exists(os.path.join(FILES_DIR, f"{fid}.bin")) or
+            TOKEN_CACHE.get(fid) != meta.get(fid, {}).get("token")
+            for fid in source_ids
+        )
+        if not changed and not sheets_changed(meta):
+            existing = load_existing_payload()
+            if existing:
+                existing["generated_at"] = datetime.now(timezone.utc).isoformat()
+                existing["as_on_date"] = today.isoformat()
+                with open(DATA_PATH, "w", encoding="utf-8") as f:
+                    json.dump(existing, f, separators=(",", ":"))
+                save_meta(meta)
+                return existing
 
     perf = {e: {} for e in ESDS}
     billing = {e: {} for e in ESDS}
@@ -796,7 +923,10 @@ def build_data(force=False):
 
     for file_id, name, esd in found["billing"]:
         p = acquire(file_id, name, "billing", meta, force)
-        parsed = parse_billing_report(p, name, esd)
+        parsed = cached_parse(
+            "billing", file_id, source_signature(meta, file_id, p),
+            parse_billing_report, p, name, esd
+        )
         if parsed:
             existing = billing[esd].get(parsed["key"])
             if not existing or parsed["rows"] > existing["rows"]:
@@ -805,7 +935,10 @@ def build_data(force=False):
 
     for file_id, name, esd in found["outstanding"]:
         p = acquire(file_id, name, "outstanding", meta, force)
-        parsed = parse_outstanding(p, name, esd, today)
+        parsed = cached_parse(
+            "outstanding", file_id, source_signature(meta, file_id, p),
+            parse_outstanding, p, name, esd, today
+        )
         if parsed:
             outstanding[esd] = parsed
             sources.append({"kind": f"Outstanding · {esd.title()}", "name": name, "id": file_id})
