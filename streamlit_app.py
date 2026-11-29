@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import inspect
 import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timezone
@@ -29,6 +30,16 @@ st.set_page_config(
 
 
 SNAPSHOT = HERE / "dashboard_snapshot.json.gz"
+
+# Older deployed copies still have backend.build_data(force) without quick mode.
+FAST_REFRESH_AVAILABLE = "quick" in inspect.signature(backend.build_data).parameters
+
+
+def live_build_data():
+    """Call the fastest build_data supported by the deployed backend.py."""
+    if FAST_REFRESH_AVAILABLE:
+        return backend.build_data(force=False, quick=True)
+    return backend.build_data(False)
 
 
 def load_snapshot():
@@ -155,6 +166,8 @@ st.sidebar.title("CHILAPATHAR ED")
 height = st.sidebar.slider("Panel height", 800, 2600, 1500, 100)
 
 st.sidebar.caption("⚡ Fast mode: local snapshot. ↻ Refresh beside Admin checks all sources; unchanged data returns in ~15 sec (4-minute limit).")
+if not FAST_REFRESH_AVAILABLE:
+    st.sidebar.warning("Outdated backend.py — refresh will be slow. Re-upload backend.py.")
 
 # Hidden helper: the header Refresh button clicks this same-origin Streamlit
 # widget from inside the component iframe.
@@ -170,7 +183,7 @@ if refresh_clicked:
     progress = st.empty()
     progress.info("Checking Google Drive for changes… (auto-stops after 4 minutes)")
     executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(backend.build_data, False, True)
+    future = executor.submit(live_build_data)
     try:
         fresh = future.result(timeout=240)
     except FutureTimeout:

@@ -38,6 +38,10 @@ Deploy this folder to Streamlit Cloud:
 3. Set **Main file** to `streamlit_app.py`.
 4. Deploy. Open the generated public URL on any device, including Android.
 
+**Important:** upload `backend.py` together with `streamlit_app.py`. If an old
+`backend.py` is left on the server, refresh shows a warning and falls back to
+the slow full rebuild.
+
 No port forwarding is needed. The app loads instantly from the bundled
 `dashboard_snapshot.json.gz` — it does **not** contact Google Drive on startup.
 Only the header **↻ Refresh** button (immediately to the right of Admin) checks
