@@ -104,6 +104,9 @@ tbody tr:hover{background:#f6fbff}
 .export{border:1px solid #b9c8d9;background:#f8fafc;color:var(--blue);border-radius:7px;
   padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer}
 .export:hover{background:#e7f5f8}
+.show-more{display:block;margin:8px auto 0;border:1px solid #b9c8d9;background:#f8fafc;color:var(--blue);
+  border-radius:7px;padding:6px 12px;font-size:11px;font-weight:700;cursor:pointer}
+.show-more:hover{background:#e7f5f8}
 .reset-btn{border:1px solid #b9c8d9;background:#eef8fb;color:#0f7f98;border-radius:7px;
   padding:7px 11px;font-size:11px;font-weight:700;cursor:pointer}
 .reset-btn:hover{background:#dff2f7}
@@ -508,11 +511,21 @@ function bars(id, rows, opt={}){
       <span class="bar-val ${outside?'':'out'}">${esc(text)}</span></div></div>`;
   }).join('');
 }
+const ROW_PAGE = 250;
+function drawTable(key){
+  const t=TABLES[key]; if(!t) return;
+  const el=document.getElementById(key); if(!el) return;
+  const all=t.viewRows||t.rows||[];
+  const rows=all.slice(0,t.limit||ROW_PAGE);
+  const body = rows.length ? rows.map(r=>`<tr>${t.cols.map(c=>`<td class="${c.l?'l':''}">${c.raw?num(r[c.key]).toLocaleString('en-IN',{maximumFractionDigits:2}):esc(r[c.key])}</td>`).join('')}</tr>`).join('')
+    : `<tr><td colspan="${t.cols.length}" class="empty">No data available</td></tr>`;
+  const more = all.length>rows.length
+    ? `<button type="button" class="show-more" data-show-more="${esc(key)}">Show more · ${fmt(all.length-rows.length)} remaining</button>` : '';
+  el.innerHTML = `<div class="table-wrap"><table><thead><tr>${t.cols.map(c=>`<th class="${c.l?'l':''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
+}
 function table(id, cols, rows, key, rawRows){
-  TABLES[key] = {cols,rows:rawRows||rows};
-  const body = rows.length ? rows.map(r=>`<tr>${cols.map(c=>`<td class="${c.l?'l':''}">${c.raw?num(r[c.key]).toLocaleString('en-IN',{maximumFractionDigits:2}):esc(r[c.key])}</td>`).join('')}</tr>`).join('')
-    : `<tr><td colspan="${cols.length}" class="empty">No data available</td></tr>`;
-  $(id).innerHTML = `<div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th class="${c.l?'l':''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+  TABLES[key] = {cols,rows:rawRows||rows,viewRows:rows,limit:ROW_PAGE};
+  drawTable(key);
 }
 function exportTable(key){
   const t=TABLES[key]; if(!t) return;
@@ -1029,15 +1042,23 @@ function renderOutstanding(){
     'outConsumerAgeTable',ageRows);
 }
 
-function renderAll(){
+const rendered={};
+function renderTab(tab){
   if(!DATA) return;
-  renderDaily(); renderRevenue(); renderBilling(); renderOutstanding();
+  if(tab==='daily') renderDaily();
+  else if(tab==='revenue') renderRevenue();
+  else if(tab==='billing') renderBilling();
+  else if(tab==='outstanding') renderOutstanding();
+  rendered[tab]=true;
 }
+function invalidate(){ Object.keys(rendered).forEach(k=>delete rendered[k]); }
+function renderAll(){ renderTab(S.tab); }
 function setTab(tab){
   S.tab=tab;
   $$('#tabBar button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
   $$('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+tab));
   if(location.hash.slice(1)!==tab) history.replaceState(null,'','#'+tab);
+  if(DATA && !rendered[tab]) renderTab(tab);
 }
 function bind(){
   $$('#tabBar button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
@@ -1096,6 +1117,11 @@ function bind(){
     });
   });
   document.addEventListener('click',()=>$$('.dropdown').forEach(d=>d.classList.remove('open')));
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-show-more]'); if(!b) return;
+    const t=TABLES[b.dataset.showMore]; if(!t) return;
+    t.limit=(t.limit||ROW_PAGE)+ROW_PAGE; drawTable(b.dataset.showMore);
+  });
   $$('[data-export]').forEach(b=>b.onclick=()=>exportTable(b.dataset.export));
   $('#viewToggleBtn').onclick=()=>{ mobileView=!mobileView; applyView(); };
   $('#dailyCurrentBtn').onclick=()=>{
@@ -1140,6 +1166,7 @@ function applyCurrentPeriodDefaults(){
 async function load(){
   const r=await fetch('/api/data');
   DATA=await r.json();
+  invalidate();
   applyCurrentPeriodDefaults();
   $('#syncTime').textContent=new Date(DATA.generated_at).toLocaleString('en-IN');
   $('#statusText').textContent='LIVE'; $('#statusDot').classList.remove('warn');
@@ -1155,7 +1182,7 @@ load().catch(e=>{
   $('#statusDot').classList.add('warn'); console.error(e);
 });
 setInterval(async()=>{ try{const d=await (await fetch('/api/data')).json();
-  if(DATA&&d.generated_at!==DATA.generated_at){DATA=d;applyCurrentPeriodDefaults();renderAll();$('#syncTime').textContent=new Date(d.generated_at).toLocaleString('en-IN');} }catch(e){} },60000);
+  if(DATA&&d.generated_at!==DATA.generated_at){DATA=d;invalidate();applyCurrentPeriodDefaults();renderAll();$('#syncTime').textContent=new Date(d.generated_at).toLocaleString('en-IN');} }catch(e){} },60000);
 </script>
 </body>
 </html>

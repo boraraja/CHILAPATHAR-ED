@@ -7,7 +7,10 @@ from any browser that can reach the Streamlit server (including Android).
 
 from __future__ import annotations
 
+import base64
+import gzip
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
@@ -24,28 +27,55 @@ st.set_page_config(
 )
 
 
-@st.cache_data(show_spinner="Loading dashboard data from Google Drive…", ttl=15 * 60)
+SNAPSHOT = HERE / "dashboard_snapshot.json.gz"
+
+
+def load_snapshot():
+    """Fast path: read the bundled compressed snapshot — no network at all."""
+    if SNAPSHOT.exists():
+        with gzip.GzipFile(filename=str(SNAPSHOT), mode="rb") as f:
+            return json.loads(f.read().decode("utf-8"))
+
+    # Fallback for a folder that has a local cache but no bundled snapshot.
+    cached = HERE / "cache" / "dashboard_data.json"
+    if cached.exists():
+        return json.loads(cached.read_text(encoding="utf-8"))
+
+    raise FileNotFoundError("No local dashboard snapshot is available.")
+
+
+def save_snapshot(data):
+    """Rewrite the bundled snapshot after a live refresh."""
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    tmp = str(SNAPSHOT) + ".tmp"
+    with gzip.GzipFile(filename=tmp, mode="wb", compresslevel=9, mtime=0) as f:
+        f.write(raw)
+    Path(tmp).replace(SNAPSHOT)
+
+
+@st.cache_data(show_spinner="Loading dashboard snapshot…", ttl=15 * 60)
 def get_data():
-    """Build the dashboard payload, falling back to a local cached snapshot."""
+    """Load instantly from the bundled snapshot; build only if none exists."""
     try:
-        return backend.build_data(force=False)
-    except Exception as exc:
-        cached = HERE / "cache" / "dashboard_data.json"
-        if cached.exists():
-            data = json.loads(cached.read_text(encoding="utf-8"))
-            data["_streamlit_notice"] = f"Using cached snapshot: {exc}"
-            return data
-        raise
+        return load_snapshot()
+    except Exception:
+        # First run without a bundled snapshot: build once from Google Drive.
+        data = backend.build_data(force=False)
+        try:
+            save_snapshot(data)
+        except Exception:
+            pass  # read-only filesystem: in-memory cache still works
+        return data
 
 
 def embedded_html(data) -> str:
-    """Inject the payload and a small fetch shim into the existing dashboard UI."""
+    """Inject a compressed payload and a small fetch shim into the dashboard UI."""
     html = (HERE / "index.html").read_text(encoding="utf-8")
-    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    payload = payload.replace("</", "<\\/")  # prevent closing the script tag
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    payload = base64.b64encode(gzip.compress(raw, compresslevel=6, mtime=0)).decode("ascii")
 
     shim = """<script>
-window.__EMBEDDED_DATA__ = __PAYLOAD__;
+window.__PAYLOAD_GZ__ = "__PAYLOAD__";
 (function () {
   // srcdoc iframes cannot rewrite their URL; make setTab() harmless there.
   try {
@@ -55,14 +85,34 @@ window.__EMBEDDED_DATA__ = __PAYLOAD__;
     };
   } catch (e) {}
 
+  const decode = async function () {
+    const bin = atob(window.__PAYLOAD_GZ__);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('Compressed data needs a modern browser (Chrome/Edge 80+, Firefox 113+, Safari 16.4+).');
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    const parsed = JSON.parse(text);
+    window.__EMBEDDED_DATA__ = parsed;
+    return parsed;
+  };
+  window.__DATA_PROMISE__ = decode().catch(function (e) {
+    console.error(e);
+    throw e;
+  });
+
   const realFetch = window.fetch ? window.fetch.bind(window) : null;
   window.fetch = function (url, options) {
     const s = String(url || '');
     if (s.indexOf('/api/data') === 0) {
-      return Promise.resolve({
-        status: 200, ok: true,
-        json: async () => window.__EMBEDDED_DATA__,
-        text: async () => JSON.stringify(window.__EMBEDDED_DATA__)
+      return window.__DATA_PROMISE__.then(function (data) {
+        return {
+          status: 200, ok: true,
+          json: async () => data,
+          text: async () => JSON.stringify(data)
+        };
       });
     }
     if (s.indexOf('/api/refresh') === 0 || s.indexOf('/api/health') === 0) {
@@ -85,14 +135,17 @@ window.__EMBEDDED_DATA__ = __PAYLOAD__;
 st.sidebar.title("Dashboard")
 height = st.sidebar.slider("Panel height", 800, 2600, 1500, 100)
 
-if st.sidebar.button("↻ Refresh data", use_container_width=True):
-    with st.spinner("Rebuilding dashboard data…"):
+st.sidebar.caption("⚡ Fast mode: using local snapshot. Use Refresh to pull live data.")
+
+if st.sidebar.button("↻ Refresh data (live)", use_container_width=True):
+    with st.spinner("Pulling latest data from Google Drive…"):
         try:
-            backend.build_data(force=True)
+            fresh = backend.build_data(force=True)
+            save_snapshot(fresh)
             st.cache_data.clear()
             st.rerun()
         except Exception as exc:
-            st.error(f"Refresh failed: {exc}")
+            st.error(f"Refresh failed: {exc}. Showing the existing snapshot.")
 
 try:
     data = get_data()

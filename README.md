@@ -8,8 +8,9 @@ it does not need the Flask dashboard on port 8766.
 - `streamlit_app.py` — Streamlit entry point
 - `backend.py` — Drive/Sheet discovery and parsing (Flask removed)
 - `index.html` — the existing dashboard UI, embedded with data injected
+- `dashboard_snapshot.json.gz` — compressed prebuilt data snapshot (~1.7 MB); app loads from this instantly
 - `requirements.txt` — Python dependencies
-- `cache/` — created automatically on first run
+- `cache/` — created automatically on a live refresh; not committed to GitHub
 
 ## Run locally
 
@@ -37,17 +38,25 @@ Deploy this folder to Streamlit Cloud:
 3. Set **Main file** to `streamlit_app.py`.
 4. Deploy. Open the generated public URL on any device, including Android.
 
-No port forwarding is needed. The app reads the public Google Drive folders and
-Google Sheet directly; first load may take a few minutes while sources are
-downloaded and cached.
+No port forwarding is needed. The app loads instantly from the bundled
+`dashboard_snapshot.json.gz` — it does **not** contact Google Drive on startup.
+Only the sidebar **↻ Refresh data (live)** button pulls fresh data from the
+public Google Drive folders and Google Sheet; that takes a few minutes and
+rewrites the snapshot.
 
 ## Behaviour
 
 - Four tabs: Daily, Revenue, Billing, Outstanding.
+- Outstanding → Consumer-wise no-payment details shows **Phone No** immediately after Consumer Name (from the source `Mobile No` column); search and CSV include it.
 - Daily has independent ED and NLEC date checkbox dropdowns; latest date is selected by default.
 - NLEC falls back to the latest date when no dates are checked.
 - The **↩ Current Date** button resets both selectors to the latest available date.
+- The header **📱 Mobile View / 🖥️ PC View** toggle switches layout. Mobile view stacks controls/KPI cards, uses single-column tables with horizontal scrolling, swipeable tabs and larger touch targets. It is selected automatically on narrow screens and remembered in the browser.
 - Admin password `40007735` reveals sources, formulas, and the Sources & References table.
-- The sidebar **↻ Refresh data** button rebuilds the payload from source. Data is cached for 15 minutes.
+- Normal startup is fast: data comes from the bundled compressed snapshot, no network.
+- The sidebar **↻ Refresh data (live)** button rebuilds the payload from Google Drive/Sheet and updates the snapshot. Data is cached in memory for 15 minutes.
+- **Upload `dashboard_snapshot.json.gz` to GitHub along with the source files.** If you omit it, the app still works but the first load will be slow while it pulls from Google.
+- The embedded payload is gzip-compressed before being base64-encoded into the component (about **2.6 MB** in the HTML instead of 24.8 MB of raw JSON). It is decompressed in the browser with `DecompressionStream`; use a current Chrome/Edge/Firefox/Safari.
+- Only the active tab is rendered and long tables are paged at 250 rows with a **Show more** button; CSV export still contains all rows.
 
 The UI is embedded in a scrollable Streamlit component; use the sidebar slider to adjust its height.
