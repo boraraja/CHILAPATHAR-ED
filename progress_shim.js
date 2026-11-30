@@ -193,6 +193,20 @@ window.__EDProgress = (function () {
 
   function hide() {
     if (holdCount > 0) return;
+    // Keep the bar on screen instead of fading it away. A completed fetch is
+    // shown as a full, stable bar until the next show() replaces it.
+    visible = false;
+    stopTimer();
+    currentText = 'Dashboard ready';
+    explicitPercent = 100;
+    currentPercent = 100;
+    currentMeta = '100% · done';
+    ensure();
+    if (panel) panel.style.display = 'block';
+    render();
+  }
+
+  function dismiss() {
     visible = false;
     stopTimer();
     if (panel) panel.style.display = 'none';
@@ -206,6 +220,7 @@ window.__EDProgress = (function () {
   }
 
   return {
-    show: show, set: set, hide: hide, hold: hold, release: release, mode: mode
+    show: show, set: set, hide: hide, dismiss: dismiss,
+    hold: hold, release: release, mode: mode
   };
 })();

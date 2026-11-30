@@ -13,9 +13,10 @@ it does not need the Flask dashboard on port 8766.
 - `requirements.txt` — Python dependencies
 - `cache/` — created automatically on a live refresh; not committed to GitHub
 
-A progress bar is injected into the embedded dashboard while data loads and
-while ↻ Refresh checks Google Drive. It shows the current stage, a live
-percentage and estimated time remaining.
+A progress bar is injected into the embedded dashboard and stays visible. While
+data loads or ↻ Refresh checks Google Drive it shows the stage, a live percentage
+and estimated time remaining, then settles at `Dashboard ready · 100% · done`
+instead of fading away.
 
 After admin login (password `40007735`), the **Metric Sources & Formulas**
 table lists the source folder/sheet and calculation for every metric in all
