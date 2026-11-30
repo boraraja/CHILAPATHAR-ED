@@ -101,6 +101,26 @@ th,td{padding:8px 10px;text-align:right;border-bottom:1px solid #edf1f6;white-sp
 th{background:#f7f9fc;color:#465c77;position:sticky;top:0;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;z-index:1}
 th:first-child,td:first-child,th.l,td.l{text-align:left}
 tbody tr:hover{background:#f6fbff}
+.ed-fx{position:relative;display:inline-block;width:18px;height:18px;flex:none;margin-right:6px;vertical-align:-4px}
+.ed-fx-burn::before{content:"";position:absolute;left:6px;top:6px;width:7px;height:11px;border-radius:2px;
+  background:linear-gradient(135deg,#c8321f 0 45%,#f5d76e 45% 58%,#c8321f 58% 100%);
+  transform:rotate(-12deg);box-shadow:0 0 4px rgba(200,50,31,.5);
+  animation:edBurnShake .5s ease-in-out infinite alternate}
+.ed-fx-burn::after{content:"";position:absolute;left:7px;top:0;width:5px;height:8px;border-radius:50% 50% 45% 45%;
+  background:radial-gradient(circle at 50% 70%,#fff6b0 0 25%,#ffcb45 26% 55%,#ff6a1f 56% 100%);
+  transform-origin:50% 100%;box-shadow:0 0 6px #ff8a2b;
+  animation:edFlame .35s ease-in-out infinite alternate}
+.ed-fx-burst::before{content:"";position:absolute;left:6px;top:6px;width:6px;height:6px;border-radius:50%;
+  background:#fff2a8;box-shadow:0 0 8px #ff9f2e;animation:edPop 1.05s ease-out infinite}
+.ed-fx-burst::after{content:"";position:absolute;left:8px;top:8px;width:2px;height:2px;border-radius:50%;background:#ffd25a;
+  box-shadow:0 -7px 0 #ff7a2f,5px -5px 0 #ffb03a,7px 0 0 #ff7a2f,5px 5px 0 #ffb03a,
+             0 7px 0 #ff7a2f,-5px 5px 0 #ffb03a,-7px 0 0 #ff7a2f,-5px -5px 0 #ffb03a;
+  animation:edRays 1.05s ease-out infinite}
+@keyframes edBurnShake{from{transform:rotate(-12deg) translateY(0)}to{transform:rotate(-9deg) translateY(1px)}}
+@keyframes edFlame{from{transform:scale(.82,.9) rotate(-4deg);opacity:.85}to{transform:scale(1.08,1.18) rotate(6deg);opacity:1}}
+@keyframes edPop{0%{transform:scale(.4);opacity:.3}25%{transform:scale(1.4);opacity:1}100%{transform:scale(.7);opacity:.2}}
+@keyframes edRays{0%{transform:scale(.25);opacity:0}25%{opacity:1}100%{transform:scale(1.5);opacity:0}}
+@media(prefers-reduced-motion:reduce){.ed-fx,.ed-fx::before,.ed-fx::after{animation:none!important}}
 .export{border:1px solid #b9c8d9;background:#f8fafc;color:var(--blue);border-radius:7px;
   padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer}
 .export:hover{background:#e7f5f8}
@@ -537,6 +557,16 @@ function applyView(){
 }
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = v => Number(v) || 0;
+// Streamlit embeds the shared UI in an iframe; keep these effects there only.
+const COLLECTION_FX = !!(window.parent && window.parent !== window);
+function collectionFx(v){
+  if(!COLLECTION_FX || v == null || v === '') return '';
+  const n = parseFloat(String(v).replace(/[%,]/g,''));
+  if(!isFinite(n)) return '';
+  if(n >= 100) return '<span class="ed-fx ed-fx-burst" aria-hidden="true" title="Collection 100% or above"></span>';
+  if(n >= 85) return '<span class="ed-fx ed-fx-burn" aria-hidden="true" title="Collection 85% or above"></span>';
+  return '';
+}
 const fmt = (v, d=0) => (v == null || v === '') ? '—' : num(v).toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct = (v,d=1) => (v == null || v === '') ? '—' : fmt(v,d)+'%';
 const money = v => (v == null) ? '—' : '₹'+fmt(v,0);
@@ -673,7 +703,10 @@ function drawTable(key){
   const el=document.getElementById(key); if(!el) return;
   const all=t.viewRows||t.rows||[];
   const rows=all.slice(0,t.limit||ROW_PAGE);
-  const body = rows.length ? rows.map(r=>`<tr>${t.cols.map(c=>`<td class="${c.l?'l':''}">${c.raw?num(r[c.key]).toLocaleString('en-IN',{maximumFractionDigits:2}):esc(r[c.key])}</td>`).join('')}</tr>`).join('')
+  const body = rows.length ? rows.map(r=>`<tr>${t.cols.map(c=>{
+    const fx = c.label === 'Collection %' ? collectionFx(r[c.key]) : '';
+    return `<td class="${c.l?'l':''}">${fx}${c.raw?num(r[c.key]).toLocaleString('en-IN',{maximumFractionDigits:2}):esc(r[c.key])}</td>`;
+  }).join('')}</tr>`).join('')
     : `<tr><td colspan="${t.cols.length}" class="empty">No data available</td></tr>`;
   const more = all.length>rows.length
     ? `<button type="button" class="show-more" data-show-more="${esc(key)}">Show more · ${fmt(all.length-rows.length)} remaining</button>` : '';
