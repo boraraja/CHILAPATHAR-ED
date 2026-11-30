@@ -215,6 +215,7 @@ body.mobile-view .modal-card{padding:18px}
 <script>
 (function () {
   var STYLE_ID = 'edParentChromeStyle';
+  var adminState = false;
 
   function parentWindow() {
     try { return window.parent && window.parent !== window ? window.parent : null; }
@@ -233,6 +234,15 @@ body.mobile-view .modal-card{padding:18px}
       'html:not(.ed-admin) [data-testid="stDeployButton"]{display:none!important}',
       'html:not(.ed-admin) [data-testid="stBottom"]{display:none!important}',
       'html:not(.ed-admin) [data-testid="stCaptionContainer"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stSidebarCollapsedControl"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stSidebarExpandButton"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stSidebarNav"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stAppMenu"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stAppDeployButton"]{display:none!important}',
+      'html:not(.ed-admin) [aria-label*="menu" i],' +
+      'html:not(.ed-admin) [aria-label*="deploy" i],' +
+      'html:not(.ed-admin) [title*="menu" i],' +
+      'html:not(.ed-admin) [title*="deploy" i]{display:none!important}',
       'html:not(.ed-admin) [data-testid="stMain"]{margin-left:0!important;padding-left:0!important}',
       'button[data-testid="stBaseButton-secondary"]{display:none!important}',
       '[data-testid="stMainBlockContainer"]{padding-top:0!important;padding-bottom:0!important}',
@@ -248,11 +258,56 @@ body.mobile-view .modal-card{padding:18px}
     doc.head.appendChild(s);
   }
 
+  function isChrome(el, frame) {
+    if (!el || el === frame || (frame && frame.contains(el))) return false;
+    var testid = (el.getAttribute('data-testid') || '').toLowerCase();
+    if (/^(stsidebar|stheader|stmainmenu|stmainmenupopover|sttoolbar|stdecoration|ststatuswidget|stdeploybutton|stbottom|stcaptioncontainer|stsidebarcollapsedcontrol|stsidebarexpandbutton|stsidebarnav|stappmenu|stappdeploybutton)$/.test(testid)) return true;
+    var aria = (el.getAttribute('aria-label') || '').toLowerCase();
+    var title = (el.getAttribute('title') || '').toLowerCase();
+    if (aria.indexOf('menu') >= 0 || aria.indexOf('deploy') >= 0 || aria.indexOf('manage app') >= 0) return true;
+    if (title.indexOf('menu') >= 0 || title.indexOf('deploy') >= 0 || title.indexOf('manage app') >= 0) return true;
+    var tag = (el.tagName || '').toLowerCase();
+    var role = (el.getAttribute('role') || '').toLowerCase();
+    var ownText = '';
+    for (var i = 0; i < el.childNodes.length; i++) {
+      if (el.childNodes[i].nodeType === 3) ownText += el.childNodes[i].nodeValue || '';
+    }
+    ownText = ownText.trim().toLowerCase();
+    if ((tag === 'button' || role === 'button') &&
+        (ownText === 'manage app' || ownText.indexOf('deploy') >= 0 || ownText.indexOf('menu') >= 0)) return true;
+    return false;
+  }
+
+  function applyChrome(doc, on) {
+    if (!doc || !doc.body) return;
+    var frame = doc.querySelector('iframe[srcdoc]');
+    var all = doc.querySelectorAll('body *');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!isChrome(el, frame)) continue;
+      if (on) {
+        if (el.getAttribute('data-ed-hidden-chrome')) {
+          var prev = el.getAttribute('data-ed-prev-display') || '';
+          if (prev) el.style.setProperty('display', prev, 'important');
+          else el.style.removeProperty('display');
+          el.removeAttribute('data-ed-hidden-chrome');
+          el.removeAttribute('data-ed-prev-display');
+        }
+      } else if (!el.getAttribute('data-ed-hidden-chrome')) {
+        el.setAttribute('data-ed-hidden-chrome', '1');
+        el.setAttribute('data-ed-prev-display', el.style.display || '');
+        el.style.setProperty('display', 'none', 'important');
+      }
+    }
+  }
+
   function fit() {
     var w = parentWindow();
     if (!w || !w.document) return;
     var doc = w.document;
     ensureStyle(doc);
+    doc.documentElement.classList.toggle('ed-admin', !!adminState);
+    applyChrome(doc, adminState);
     var f = doc.querySelector('iframe[srcdoc][data-testid="stIFrame"]') ||
             doc.querySelector('iframe[srcdoc]');
     if (!f) return;
@@ -272,11 +327,13 @@ body.mobile-view .modal-card{padding:18px}
   }
 
   function setAdmin(on) {
+    adminState = !!on;
     var w = parentWindow();
     if (w && w.document) {
       ensureStyle(w.document);
-      w.document.documentElement.classList.toggle('ed-admin', !!on);
-      try { w.postMessage({ type: 'edAdminState', admin: !!on }, '*'); } catch (e) {}
+      w.document.documentElement.classList.toggle('ed-admin', adminState);
+      applyChrome(w.document, adminState);
+      try { w.postMessage({ type: 'edAdminState', admin: adminState }, '*'); } catch (e) {}
     }
     fit();
     [60, 400].forEach(function (ms) { setTimeout(fit, ms); });
@@ -284,9 +341,16 @@ body.mobile-view .modal-card{padding:18px}
 
   window.__EDChrome = { fit: fit, setAdmin: setAdmin };
   window.addEventListener('resize', fit);
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fit);
-  else fit();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setAdmin(adminState); });
+  else setAdmin(adminState);
   [0, 200, 800, 2000].forEach(function (ms) { setTimeout(fit, ms); });
+  setInterval(function () {
+    var w = parentWindow();
+    if (w && w.document) {
+      ensureStyle(w.document);
+      applyChrome(w.document, adminState);
+    }
+  }, 700);
 })();
 </script>
 </head>
