@@ -6,6 +6,7 @@ window.__EDProgress = (function () {
   var fillEl = null;
   var ready = false;
   var visible = false;
+  var holdCount = 0;
   var currentText = 'Fetching from Google Drive…';
   var currentPercent = -1;
 
@@ -111,7 +112,16 @@ window.__EDProgress = (function () {
     nativeCall('setFetchProgress', [currentText, currentPercent]);
   }
 
+  function hold() {
+    holdCount += 1;
+  }
+
+  function release() {
+    holdCount = Math.max(0, holdCount - 1);
+  }
+
   function hide() {
+    if (holdCount > 0) return;
     visible = false;
     if (panel) panel.style.display = 'none';
     nativeCall('hideFetchProgress', []);
@@ -123,5 +133,5 @@ window.__EDProgress = (function () {
     ensure();
   }
 
-  return { show: show, set: set, hide: hide, mode: mode };
+  return { show: show, set: set, hide: hide, hold: hold, release: release, mode: mode };
 })();

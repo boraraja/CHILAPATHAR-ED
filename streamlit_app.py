@@ -140,8 +140,19 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
       });
     }
     if (s.indexOf('/api/refresh') === 0) {
-      if (P) P.show('Fetching from Google Drive…');
-      setTimeout(function () { if (P) P.hide(); }, 245000);
+      var refreshActive = false;
+      if (P) {
+        P.hold();
+        P.show('Fetching from Google Drive…');
+        refreshActive = true;
+        setTimeout(function () {
+          if (refreshActive && P) {
+            refreshActive = false;
+            P.release();
+            P.hide();
+          }
+        }, 245000);
+      }
       // The iframe cannot navigate its Streamlit parent, but it can click the
       // same-origin refresh button in the sidebar. Keep that helper hidden.
       try {
@@ -150,9 +161,21 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
         const helper = buttons.find(b =>
           (b.innerText || b.textContent || '').indexOf('Refresh data (live)') >= 0);
         if (helper) helper.click();
-        else console.error('Streamlit refresh helper button not found');
+        else {
+          console.error('Streamlit refresh helper button not found');
+          if (P && refreshActive) {
+            refreshActive = false;
+            P.release();
+            P.hide();
+          }
+        }
       } catch (e) {
         console.error(e);
+        if (P && refreshActive) {
+          refreshActive = false;
+          P.release();
+          P.hide();
+        }
       }
       return Promise.resolve({
         status: 200, ok: true,
