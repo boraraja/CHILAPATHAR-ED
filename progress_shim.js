@@ -78,6 +78,17 @@ window.__EDProgress = (function () {
     fillEl.style.width = clamp(percent) + '%';
   }
 
+  function syncOffset() {
+    if (!panel || !document.body) return;
+    var root = document.documentElement;
+    var header = document.querySelector('header.topbar');
+    var progressH = Math.ceil(panel.getBoundingClientRect().height || 44);
+    var headerH = header ? Math.ceil(header.getBoundingClientRect().height || 73) : 73;
+    document.body.classList.add('ed-progress');
+    root.style.setProperty('--ed-progress-h', progressH + 'px');
+    root.style.setProperty('--ed-header-h', headerH + 'px');
+  }
+
   function render() {
     if (labelEl) labelEl.textContent = currentText;
     if (metaEl) metaEl.textContent = currentMeta;
@@ -118,7 +129,9 @@ window.__EDProgress = (function () {
       '#edFetchProgress .ed-fetch-track{height:5px;margin-top:6px;background:#cfe6f0;' +
       'border-radius:3px;overflow:hidden}' +
       '#edFetchProgress .ed-fetch-fill{height:100%;width:0;background:#0b4f6c;' +
-      'border-radius:3px;transition:width .35s ease}';
+      'border-radius:3px;transition:width .35s ease}' +
+      'body.ed-progress .topbar{top:var(--ed-progress-h,44px)!important}' +
+      'body.ed-progress .tabs{top:calc(var(--ed-progress-h,44px) + var(--ed-header-h,73px))!important}';
 
     if (!document.getElementById('edFetchProgressStyle')) {
       style.id = 'edFetchProgressStyle';
@@ -166,6 +179,7 @@ window.__EDProgress = (function () {
     visible = true;
     ensure();
     if (panel) panel.style.display = 'block';
+    syncOffset();
     compute();
     render();
     nativeCall(['showFetchProgressDetail', 'showFetchProgress'],
@@ -204,14 +218,19 @@ window.__EDProgress = (function () {
     ensure();
     if (panel) panel.style.display = 'block';
     render();
+    syncOffset();
   }
 
   function dismiss() {
     visible = false;
     stopTimer();
     if (panel) panel.style.display = 'none';
+    if (document.body) document.body.classList.remove('ed-progress');
+    document.documentElement.style.removeProperty('--ed-progress-h');
     nativeCall('hideFetchProgress', []);
   }
+
+  window.addEventListener('resize', syncOffset);
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', ensure, { once: true });

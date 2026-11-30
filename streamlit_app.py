@@ -38,6 +38,28 @@ SNAPSHOT = HERE / "dashboard_snapshot.json.gz"
 # Older deployed copies still have backend.build_data(force) without quick mode.
 FAST_REFRESH_AVAILABLE = "quick" in inspect.signature(backend.build_data).parameters
 
+# The embedded dashboard injects the chrome-control script into the parent
+# document, because Streamlit removes <script> tags passed to st.html().
+CHROME = """
+<style>
+html:not(.ed-admin) [data-testid="stSidebar"],
+html:not(.ed-admin) [data-testid="stHeader"],
+html:not(.ed-admin) [data-testid="stMainMenu"],
+html:not(.ed-admin) [data-testid="stMainMenuPopover"],
+html:not(.ed-admin) [data-testid="stToolbar"],
+html:not(.ed-admin) [data-testid="stDecoration"],
+html:not(.ed-admin) [data-testid="stStatusWidget"],
+html:not(.ed-admin) [data-testid="stDeployButton"],
+html:not(.ed-admin) [data-testid="stBottom"],
+html:not(.ed-admin) [data-testid="stCaptionContainer"],
+button[data-testid="stBaseButton-secondary"]{display:none!important}
+html:not(.ed-admin) [data-testid="stMain"]{margin-left:0!important;padding-left:0!important}
+[data-testid="stMainBlockContainer"]{padding-top:0!important;padding-bottom:0!important}
+[data-testid="stIFrame"]{width:100%!important;display:block}
+</style>
+"""
+st.html(CHROME)
+
 
 def live_build_data():
     """Call the fastest build_data supported by the deployed backend.py."""
@@ -199,20 +221,11 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
     return html.replace("</head>", shim + "</head>", 1)
 
 
-st.sidebar.title("CHILAPATHAR ED")
-height = st.sidebar.slider("Panel height", 800, 2600, 1500, 100)
-
-st.sidebar.caption("⚡ Fast mode: local snapshot. ↻ Refresh beside Admin checks all sources; unchanged data returns in ~15 sec (4-minute limit).")
-if not FAST_REFRESH_AVAILABLE:
-    st.sidebar.warning("Outdated backend.py — refresh will be slow. Re-upload backend.py.")
+HEIGHT = 1000  # the parent script auto-fits the embedded panel to the viewport
 
 # Hidden helper: the header Refresh button clicks this same-origin Streamlit
-# widget from inside the component iframe.
-refresh_clicked = st.sidebar.button(
-    "↻ Refresh data (live)", key="live_refresh", use_container_width=True
-)
-# Keep the helper out of sight; the visible ↻ Refresh sits beside Admin.
-st.html("<style>button[data-testid='stBaseButton-secondary']{display:none!important}</style>")
+# widget from inside the component iframe. It is hidden by CHROME.
+refresh_clicked = st.button("↻ Refresh data (live)", key="live_refresh")
 
 if refresh_clicked:
     # Check Drive for changes and download only what changed. Never force a
@@ -255,4 +268,4 @@ if notice:
 generated = data.get("generated_at")
 st.caption("Data generated: " + (generated if generated else "unknown"))
 
-st.components.v1.html(embedded_html(data), height=height, scrolling=True)
+st.components.v1.html(embedded_html(data), height=HEIGHT, scrolling=True)

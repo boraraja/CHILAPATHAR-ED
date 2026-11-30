@@ -18,6 +18,11 @@ data loads or ↻ Refresh checks Google Drive it shows the stage, a live percent
 and estimated time remaining, then settles at `Dashboard ready · 100% · done`
 instead of fading away.
 
+On PC, the bar is pinned to the top of the embedded panel; the header and tabs
+are pushed below it by their measured heights, so nothing overlaps. The panel
+auto-fits the browser viewport. Streamlit sidebar, header and Manage App menus
+stay hidden until Admin login.
+
 After admin login (password `40007735`), the **Metric Sources & Formulas**
 table lists the source folder/sheet and calculation for every metric in all
 four tabs. Viewers without admin login cannot see it.

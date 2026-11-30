@@ -192,6 +192,83 @@ body.mobile-view .dd-panel label{font-size:13px;padding:7px 6px}
 body.mobile-view .footer{padding:10px 12px;font-size:10px}
 body.mobile-view .modal-card{padding:18px}
 </style>
+<script>
+(function () {
+  var STYLE_ID = 'edParentChromeStyle';
+
+  function parentWindow() {
+    try { return window.parent && window.parent !== window ? window.parent : null; }
+    catch (e) { return null; }
+  }
+
+  function chromeCss() {
+    return [
+      'html:not(.ed-admin) [data-testid="stSidebar"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stHeader"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stMainMenu"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stMainMenuPopover"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stToolbar"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stDecoration"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stStatusWidget"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stDeployButton"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stBottom"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stCaptionContainer"]{display:none!important}',
+      'html:not(.ed-admin) [data-testid="stMain"]{margin-left:0!important;padding-left:0!important}',
+      'button[data-testid="stBaseButton-secondary"]{display:none!important}',
+      '[data-testid="stMainBlockContainer"]{padding-top:0!important;padding-bottom:0!important}',
+      '[data-testid="stIFrame"]{width:100%!important;display:block}'
+    ].join('\n');
+  }
+
+  function ensureStyle(doc) {
+    if (!doc || !doc.head || doc.getElementById(STYLE_ID)) return;
+    var s = doc.createElement('style');
+    s.id = STYLE_ID;
+    s.textContent = chromeCss();
+    doc.head.appendChild(s);
+  }
+
+  function fit() {
+    var w = parentWindow();
+    if (!w || !w.document) return;
+    var doc = w.document;
+    ensureStyle(doc);
+    var f = doc.querySelector('iframe[srcdoc][data-testid="stIFrame"]') ||
+            doc.querySelector('iframe[srcdoc]');
+    if (!f) return;
+    var top = Math.max(0, f.getBoundingClientRect().top);
+    var viewportH = w.innerHeight || doc.documentElement.clientHeight || 600;
+    var h = Math.max(320, Math.round(viewportH - top - 8));
+    f.style.setProperty('height', h + 'px', 'important');
+    f.style.setProperty('width', '100%', 'important');
+    var wrap = f.parentElement;
+    if (wrap) {
+      wrap.style.setProperty('height', h + 'px', 'important');
+      if (wrap.parentElement) wrap.parentElement.style.minHeight = '0';
+      if (wrap.parentElement && wrap.parentElement.parentElement)
+        wrap.parentElement.parentElement.style.minHeight = '0';
+    }
+    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+  }
+
+  function setAdmin(on) {
+    var w = parentWindow();
+    if (w && w.document) {
+      ensureStyle(w.document);
+      w.document.documentElement.classList.toggle('ed-admin', !!on);
+      try { w.postMessage({ type: 'edAdminState', admin: !!on }, '*'); } catch (e) {}
+    }
+    fit();
+    [60, 400].forEach(function (ms) { setTimeout(fit, ms); });
+  }
+
+  window.__EDChrome = { fit: fit, setAdmin: setAdmin };
+  window.addEventListener('resize', fit);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fit);
+  else fit();
+  [0, 200, 800, 2000].forEach(function (ms) { setTimeout(fit, ms); });
+})();
+</script>
 </head>
 <body>
 <div class="app">
@@ -456,6 +533,7 @@ function applyView(){
   const b = $('#viewToggleBtn');
   if(b) b.textContent = mobileView ? '🖥️ PC View' : '📱 Mobile View';
   try { localStorage.setItem('edView', mobileView ? 'mobile' : 'pc'); } catch (e) {}
+  try { window.dispatchEvent(new Event('resize')); } catch (e) {}
 }
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = v => Number(v) || 0;
@@ -625,6 +703,7 @@ function applyAdmin(){
   b.textContent=S.admin?'🔓 Admin':'🔒 Admin';
   b.classList.toggle('admin-on',!!S.admin);
   if(S.admin) renderSources();
+  try { if(window.__EDChrome) window.__EDChrome.setAdmin(!!S.admin); } catch (e) {}
 }
 function openAdmin(){
   $('#adminPassword').value=''; $('#adminError').textContent='';
