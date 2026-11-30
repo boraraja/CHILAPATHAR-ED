@@ -130,6 +130,7 @@ window.__EDProgress = (function () {
       'border-radius:3px;overflow:hidden}' +
       '#edFetchProgress .ed-fetch-fill{height:100%;width:0;background:#0b4f6c;' +
       'border-radius:3px;transition:width .35s ease}' +
+      'body.ed-progress .app{padding-top:var(--ed-progress-h,44px)!important}' +
       'body.ed-progress .topbar{top:var(--ed-progress-h,44px)!important}' +
       'body.ed-progress .tabs{top:calc(var(--ed-progress-h,44px) + var(--ed-header-h,73px))!important}';
 
