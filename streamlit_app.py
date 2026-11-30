@@ -94,7 +94,7 @@ def embedded_html(data) -> str:
 window.__PAYLOAD_GZ__ = "__PAYLOAD__";
 (function () {
   var P = window.__EDProgress;
-  if (P) P.show('Loading dashboard data…');
+  if (P) P.show('Loading dashboard data…', 3000);
 
   // srcdoc iframes cannot rewrite their URL; make setTab() harmless there.
   try {
@@ -143,7 +143,7 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
       var refreshActive = false;
       if (P) {
         P.hold();
-        P.show('Fetching from Google Drive…');
+        P.show('Fetching from Google Drive…', 20000);
         refreshActive = true;
         setTimeout(function () {
           if (refreshActive && P) {

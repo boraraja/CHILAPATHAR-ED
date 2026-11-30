@@ -3,12 +3,18 @@ window.__EDProgress = (function () {
 
   var panel = null;
   var labelEl = null;
+  var metaEl = null;
   var fillEl = null;
   var ready = false;
   var visible = false;
   var holdCount = 0;
   var currentText = 'Fetching from Google Drive…';
   var currentPercent = -1;
+  var explicitPercent = -1;
+  var currentMeta = '0% · estimating…';
+  var startedAt = 0;
+  var expectedMs = 15000;
+  var ticker = null;
 
   function bridge() {
     return window.AndroidBridge ||
@@ -16,25 +22,85 @@ window.__EDProgress = (function () {
       null;
   }
 
-  function nativeCall(name, args) {
+  function nativeCall(names, args) {
+    var list = Array.isArray(names) ? names : [names];
     try {
       var b = bridge();
-      if (b && typeof b[name] === 'function') b[name].apply(b, args || []);
+      if (!b) return;
+      for (var i = 0; i < list.length; i++) {
+        if (typeof b[list[i]] === 'function') {
+          b[list[i]].apply(b, args || []);
+          return;
+        }
+      }
     } catch (e) {}
+  }
+
+  function formatDuration(ms) {
+    var seconds = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+    if (seconds < 60) return seconds + 's';
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+
+  function clamp(value) {
+    return Math.max(0, Math.min(100, Number(value) || 0));
+  }
+
+  function compute() {
+    var elapsed = Math.max(0, Date.now() - startedAt);
+    var percent;
+
+    if (explicitPercent >= 0) {
+      percent = clamp(explicitPercent);
+      if (percent >= 100) {
+        currentMeta = '100% · done';
+      } else if (percent > 0) {
+        var remaining = elapsed * (100 - percent) / percent;
+        currentMeta = Math.round(percent) + '% · ~' + formatDuration(remaining) + ' remaining';
+      } else {
+        currentMeta = '0% · calculating…';
+      }
+    } else {
+      percent = Math.min(95, Math.round(elapsed / expectedMs * 95));
+      if (percent >= 95) {
+        currentMeta = '95% · finishing…';
+      } else {
+        currentMeta = percent + '% · ~' + formatDuration(expectedMs - elapsed) + ' remaining';
+      }
+    }
+
+    currentPercent = percent;
+    return percent;
   }
 
   function applyPercent(percent) {
     if (!fillEl) return;
-    var value = Math.max(0, Math.min(100, Number(percent) || 0));
-    if (value >= 100) {
-      fillEl.style.animation = 'none';
-      fillEl.style.width = '100%';
-      fillEl.classList.add('ed-fetch-done');
-    } else {
-      fillEl.style.animation = '';
-      fillEl.style.width = Math.max(8, value) + '%';
-      fillEl.classList.remove('ed-fetch-done');
-    }
+    fillEl.style.width = clamp(percent) + '%';
+  }
+
+  function render() {
+    if (labelEl) labelEl.textContent = currentText;
+    if (metaEl) metaEl.textContent = currentMeta;
+    applyPercent(currentPercent);
+    nativeCall(['setFetchProgressDetail', 'setFetchProgress'],
+      [currentText, Math.round(currentPercent), currentMeta]);
+  }
+
+  function tick() {
+    if (!visible) return;
+    compute();
+    render();
+  }
+
+  function startTimer() {
+    if (ticker !== null) return;
+    ticker = setInterval(tick, 1000);
+  }
+
+  function stopTimer() {
+    if (ticker === null) return;
+    clearInterval(ticker);
+    ticker = null;
   }
 
   function ensure() {
@@ -42,15 +108,17 @@ window.__EDProgress = (function () {
 
     var style = document.createElement('style');
     style.textContent =
-      '@keyframes edFetchSlide{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}' +
       '#edFetchProgress{position:fixed;top:0;left:0;right:0;z-index:2147483647;' +
-      'background:rgba(235,248,253,.97);color:#0b4f6c;padding:7px 12px 8px;' +
+      'background:rgba(235,248,253,.98);color:#0b4f6c;padding:7px 12px 8px;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.18);font:600 13px/1.35 system-ui,sans-serif}' +
-      '#edFetchProgress .ed-fetch-track{height:4px;margin-top:6px;background:#cfe6f0;' +
+      '#edFetchProgress .ed-fetch-row{display:flex;justify-content:space-between;' +
+      'gap:14px;align-items:baseline}' +
+      '#edFetchProgress .ed-fetch-meta{font-size:11px;font-weight:700;color:#39788f;' +
+      'white-space:nowrap;font-variant-numeric:tabular-nums}' +
+      '#edFetchProgress .ed-fetch-track{height:5px;margin-top:6px;background:#cfe6f0;' +
       'border-radius:3px;overflow:hidden}' +
-      '#edFetchProgress .ed-fetch-fill{height:100%;width:32%;background:#0b4f6c;' +
-      'border-radius:3px;animation:edFetchSlide 1.05s linear infinite}' +
-      '#edFetchProgress .ed-fetch-done{animation:none;width:100%}';
+      '#edFetchProgress .ed-fetch-fill{height:100%;width:0;background:#0b4f6c;' +
+      'border-radius:3px;transition:width .35s ease}';
 
     if (!document.getElementById('edFetchProgressStyle')) {
       style.id = 'edFetchProgressStyle';
@@ -61,17 +129,19 @@ window.__EDProgress = (function () {
     panel.id = 'edFetchProgress';
     panel.style.display = 'none';
     panel.innerHTML =
-      '<span id="edFetchLabel">Fetching from Google Drive…</span>' +
+      '<div class="ed-fetch-row"><span id="edFetchLabel">Fetching from Google Drive…</span>' +
+      '<span id="edFetchMeta" class="ed-fetch-meta">0% · estimating…</span></div>' +
       '<div class="ed-fetch-track"><div class="ed-fetch-fill"></div></div>';
     document.body.appendChild(panel);
 
     labelEl = panel.querySelector('#edFetchLabel');
+    metaEl = panel.querySelector('#edFetchMeta');
     fillEl = panel.querySelector('.ed-fetch-fill');
     ready = true;
 
     if (visible) {
-      if (labelEl) labelEl.textContent = currentText;
-      if (currentPercent >= 0) applyPercent(currentPercent);
+      compute();
+      render();
       panel.style.display = 'block';
     }
     return true;
@@ -86,30 +156,31 @@ window.__EDProgress = (function () {
     }
   }
 
-  function show(text) {
+  function show(text, expected) {
     currentText = text || 'Fetching from Google Drive…';
-    currentPercent = -1;
+    expectedMs = Math.max(1000, Number(expected) || 15000);
+    explicitPercent = -1;
+    currentPercent = 0;
+    currentMeta = '0% · estimating…';
+    startedAt = Date.now();
     visible = true;
     ensure();
-    if (labelEl) labelEl.textContent = currentText;
     if (panel) panel.style.display = 'block';
-    if (fillEl) {
-      fillEl.style.animation = '';
-      fillEl.style.width = '32%';
-      fillEl.classList.remove('ed-fetch-done');
-    }
-    nativeCall('showFetchProgress', [currentText]);
+    compute();
+    render();
+    nativeCall(['showFetchProgressDetail', 'showFetchProgress'],
+      [currentText, currentMeta]);
+    startTimer();
   }
 
   function set(text, percent) {
-    currentText = text || 'Fetching from Google Drive…';
-    currentPercent = Math.max(0, Math.min(100, Number(percent) || 0));
-    visible = true;
-    ensure();
-    if (labelEl) labelEl.textContent = currentText;
-    if (panel) panel.style.display = 'block';
-    applyPercent(currentPercent);
-    nativeCall('setFetchProgress', [currentText, currentPercent]);
+    if (!visible) {
+      show(text, 15000);
+    }
+    currentText = text || currentText;
+    explicitPercent = clamp(percent);
+    compute();
+    render();
   }
 
   function hold() {
@@ -123,6 +194,7 @@ window.__EDProgress = (function () {
   function hide() {
     if (holdCount > 0) return;
     visible = false;
+    stopTimer();
     if (panel) panel.style.display = 'none';
     nativeCall('hideFetchProgress', []);
   }
@@ -133,5 +205,7 @@ window.__EDProgress = (function () {
     ensure();
   }
 
-  return { show: show, set: set, hide: hide, hold: hold, release: release, mode: mode };
+  return {
+    show: show, set: set, hide: hide, hold: hold, release: release, mode: mode
+  };
 })();
