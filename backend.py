@@ -417,9 +417,10 @@ def head_token(file_id, url=None):
 def prefetch_tokens(entries, meta, force=False, quick=False, always_check=None):
     """Prepare download tokens.
 
-    quick=True reuses cached tokens for existing files and probes only the
-    important reports or files that have never been cached. This keeps the UI
-    refresh fast while still picking up new daily/monthly files.
+    quick=True probes every discovered file with a cheap HEAD request. Files
+    whose token is unchanged are not downloaded again. The build_data caller
+    supplies all source IDs in always_check so same-day edits to daily CSVs
+    are detected too.
     """
     TOKEN_CACHE.clear()
     ids = {item[0] for item in entries}
@@ -886,7 +887,10 @@ def build_data(force=False, quick=False):
     daily_entries = daily_sources()
     all_entries = [x for group in found.values() for x in group] + \
         [(f["id"], f["name"], None) for d in daily_entries for f in d["files"]]
-    always_check = {x[0] for group in found.values() for x in group}
+    # Probe every discovered source, including daily CSVs. A same-day CSV can
+    # be replaced in Drive without getting a new file ID; skipping its HEAD
+    # check would keep serving the old cached copy.
+    always_check = {x[0] for x in all_entries}
     prefetch_tokens(all_entries, meta, force, quick, always_check)
 
     if quick and not force:
