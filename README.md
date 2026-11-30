@@ -8,9 +8,13 @@ it does not need the Flask dashboard on port 8766.
 - `streamlit_app.py` — Streamlit entry point
 - `backend.py` — Drive/Sheet discovery and parsing (Flask removed)
 - `index.html` — the existing dashboard UI, embedded with data injected
+- `progress_shim.js` — shared fetch-progress bar injected into the embedded UI
 - `dashboard_snapshot.json.gz` — compressed prebuilt data snapshot (~1.7 MB); app loads from this instantly
 - `requirements.txt` — Python dependencies
 - `cache/` — created automatically on a live refresh; not committed to GitHub
+
+A progress bar is injected into the embedded dashboard while data loads and
+while ↻ Refresh checks Google Drive.
 
 ## Run locally
 

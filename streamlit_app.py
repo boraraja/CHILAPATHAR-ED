@@ -20,6 +20,10 @@ import streamlit as st
 import backend
 
 HERE = Path(__file__).resolve().parent
+PROGRESS_PATH = HERE / "progress_shim.js"
+PROGRESS_SHIM = ""
+if PROGRESS_PATH.exists():
+    PROGRESS_SHIM = "<script>\n" + PROGRESS_PATH.read_text(encoding="utf-8") + "\n</script>\n"
 
 st.set_page_config(
     page_title="CHILAPATHAR ED",
@@ -86,9 +90,12 @@ def embedded_html(data) -> str:
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     payload = base64.b64encode(gzip.compress(raw, compresslevel=6, mtime=0)).decode("ascii")
 
-    shim = """<script>
+    shim = """__PROGRESS_SHIM__<script>
 window.__PAYLOAD_GZ__ = "__PAYLOAD__";
 (function () {
+  var P = window.__EDProgress;
+  if (P) P.show('Loading dashboard data…');
+
   // srcdoc iframes cannot rewrite their URL; make setTab() harmless there.
   try {
     const replace = history.replaceState.bind(history);
@@ -110,8 +117,12 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
     window.__EMBEDDED_DATA__ = parsed;
     return parsed;
   };
-  window.__DATA_PROMISE__ = decode().catch(function (e) {
+  window.__DATA_PROMISE__ = decode().then(function (data) {
+    if (P) P.hide();
+    return data;
+  }).catch(function (e) {
     console.error(e);
+    if (P) P.hide();
     throw e;
   });
 
@@ -120,6 +131,7 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
     const s = String(url || '');
     if (s.indexOf('/api/data') === 0) {
       return window.__DATA_PROMISE__.then(function (data) {
+        if (P) P.hide();
         return {
           status: 200, ok: true,
           json: async () => data,
@@ -128,6 +140,8 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
       });
     }
     if (s.indexOf('/api/refresh') === 0) {
+      if (P) P.show('Fetching from Google Drive…');
+      setTimeout(function () { if (P) P.hide(); }, 245000);
       // The iframe cannot navigate its Streamlit parent, but it can click the
       // same-origin refresh button in the sidebar. Keep that helper hidden.
       try {
@@ -157,7 +171,7 @@ window.__PAYLOAD_GZ__ = "__PAYLOAD__";
   };
 })();
 </script>
-""".replace("__PAYLOAD__", payload)
+""".replace("__PAYLOAD__", payload).replace("__PROGRESS_SHIM__", PROGRESS_SHIM)
 
     return html.replace("</head>", shim + "</head>", 1)
 
